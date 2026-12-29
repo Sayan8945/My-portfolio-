@@ -27,7 +27,7 @@ const About = () => {
             <img
               src="assets/profile.jpeg"
               alt="Sayan Sarkar"
-              className="w-full h-full object-cover scale-105"
+              className="w-full h-full object-cover object-top"
             />
           </div>
           <div>

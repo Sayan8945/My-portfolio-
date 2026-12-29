@@ -1,167 +1,145 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useProgress } from '@react-three/drei';
 
+const MIN_DISPLAY_MS = 3000;
+const FADE_OUT_MS = 500;
+const BAR_SEGMENTS = 16;
+
 /**
- * Full-screen branded loading overlay shown while the initial 3D scene
- * (hero desk model + textures) is being fetched and parsed.
- *
- * `useProgress` from drei tracks THREE.DefaultLoadingManager globally, so it
- * reports progress for every GLTF/texture load in the app — no need to be
- * inside a <Canvas>. Once progress reaches 100%, we hold briefly for a smooth
- * fade-out instead of an abrupt cut, then unmount so it stops blocking clicks.
- *
- * Style: black terminal window with a typed code snippet + blinking cursor,
- * using the yellow (#eab308) accent already used across the site.
+ * Full-screen Terminal boot loading screen shown on all devices for at least
+ * 3 seconds even if the 3D scene finishes rendering earlier.
  */
-const YELLOW = '#eab308';
-const MIN_DISPLAY_MS = 3800; // Loading screen always shows for at least 5s.
-
-const CODE_LINES = [
-  { text: 'const developer = {', color: '#9CA3AF' },
-  { text: '  name: "Sayan Sarkar",', color: '#E4E4E6', indent: true },
-  { text: '  role: "Full Stack Developer",', color: '#E4E4E6', indent: true },
-  { text: '  stack: ["MERN", "Next.js"],', color: '#E4E4E6', indent: true },
-  { text: '};', color: '#9CA3AF' },
-  { text: '', color: '#9CA3AF' },
-  { text: 'portfolio.render(developer);', color: null }, // rendered with yellow highlight
-];
-
 const LoadingScreen = () => {
-  const { progress, active } = useProgress();
-  const [visible, setVisible] = useState(true);
-  const [fadingOut, setFadingOut] = useState(false);
-  const [typedLines, setTypedLines] = useState(0);
-  const [minTimeElapsed, setMinTimeElapsed] = useState(false);
-  const [assetsLoaded, setAssetsLoaded] = useState(false);
+  const { progress: threeProgress, active, total } = useProgress();
+  const [displayProgress, setDisplayProgress] = useState(0);
+  const [isFading, setIsFading] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
+  const startTimeRef = useRef(Date.now());
+  const hasSeenAssetsRef = useRef(false);
 
-  // Type out the code lines one by one for a "coding" feel.
+  if (active || total > 0 || threeProgress > 0) {
+    hasSeenAssetsRef.current = true;
+  }
+
+  // Lock body scroll while the loading screen is visible
   useEffect(() => {
-    if (typedLines >= CODE_LINES.length) return;
-    const timer = setTimeout(() => setTypedLines((n) => n + 1), 260);
-    return () => clearTimeout(timer);
-  }, [typedLines]);
+    if (isHidden) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isHidden]);
 
-  // Track when assets have actually finished loading.
   useEffect(() => {
-    if (progress >= 100 && !active) {
-      setAssetsLoaded(true);
-    }
-  }, [progress, active]);
+    if (isHidden || isFading) return undefined;
 
-  // Enforce a minimum display time so the loading screen doesn't flash by
-  // instantly on fast connections/localhost.
-  useEffect(() => {
-    const minTimer = setTimeout(() => setMinTimeElapsed(true), MIN_DISPLAY_MS);
-    return () => clearTimeout(minTimer);
-  }, []);
+    let rafId;
+    let fadeTimer;
+    let hideTimer;
 
-  // Only fade out once BOTH the minimum time has elapsed AND assets are loaded.
-  useEffect(() => {
-    if (minTimeElapsed && assetsLoaded) {
-      const fadeTimer = setTimeout(() => setFadingOut(true), 300);
-      const removeTimer = setTimeout(() => setVisible(false), 900);
-      return () => {
-        clearTimeout(fadeTimer);
-        clearTimeout(removeTimer);
-      };
-    }
-  }, [minTimeElapsed, assetsLoaded]);
+    const tick = () => {
+      const elapsed = Date.now() - startTimeRef.current;
+      const timeFraction = Math.min(elapsed / MIN_DISPLAY_MS, 1);
+      const timePct = timeFraction * 100;
 
-  // Safety net: never block the site for more than 12s even if some asset
-  // stalls (e.g. a slow/failed network request).
+      const assetsReady = hasSeenAssetsRef.current ? !active && threeProgress >= 100 : timeFraction >= 1;
+      const targetPct = assetsReady ? Math.min(timePct, 100) : Math.min(timePct, Math.max(threeProgress, 10));
+
+      setDisplayProgress((prev) => Math.max(prev, Math.round(targetPct)));
+
+      if (elapsed >= MIN_DISPLAY_MS && assetsReady) {
+        setDisplayProgress(100);
+        fadeTimer = setTimeout(() => {
+          setIsFading(true);
+          hideTimer = setTimeout(() => setIsHidden(true), FADE_OUT_MS);
+        }, 180);
+        return;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(fadeTimer);
+      clearTimeout(hideTimer);
+    };
+  }, [active, threeProgress, total, isFading, isHidden]);
+
+  // Safety net: never block the site for more than 12s if an asset stalls
   useEffect(() => {
     const failSafe = setTimeout(() => {
-      setFadingOut(true);
-      setTimeout(() => setVisible(false), 600);
+      setIsFading(true);
+      setTimeout(() => setIsHidden(true), FADE_OUT_MS);
     }, 12000);
     return () => clearTimeout(failSafe);
   }, []);
 
-  useEffect(() => {
-    document.body.style.overflow = visible ? 'hidden' : '';
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [visible]);
+  if (isHidden) return null;
 
-  if (!visible) return null;
+  const filled = Math.round((displayProgress / 100) * BAR_SEGMENTS);
+  const progressBar = '█'.repeat(filled) + '░'.repeat(BAR_SEGMENTS - filled);
 
-  const displayProgress = Math.min(100, Math.round(progress));
+  const lines = [
+    { at: 0, text: '$ boot sayan-portfolio --mode=3d', color: '#BEC1CF' },
+    { at: 20, text: '✔ loading fonts & layout', color: '#4ade80' },
+    { at: 48, text: '✔ compiling scene textures', color: '#4ade80' },
+    {
+      at: 78,
+      text: displayProgress >= 100 ? '✔ workspace ready' : '◌ mounting 3D room...',
+      color: displayProgress >= 100 ? '#4ade80' : '#fbbf24',
+    },
+  ];
+
+  const visibleLines = lines.filter((line) => displayProgress >= line.at);
 
   return (
     <div
-      className={`fixed inset-0 z-[10000] flex flex-col items-center justify-center gap-6 px-4
-                  transition-opacity duration-500 ease-out
-                  ${fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
-      style={{ backgroundColor: '#010103' }}
+      role="status"
       aria-live="polite"
-      aria-busy={visible}>
-
-      {/* Terminal window */}
+      aria-label="Loading portfolio"
+      className={`fixed inset-0 z-[10000] flex items-center justify-center px-4 transition-opacity duration-500 ${
+        isFading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
+      style={{
+        background: 'radial-gradient(circle at 50% 42%, #0e1018 0%, #010103 78%)',
+      }}>
       <div
-        className="w-full max-w-md rounded-lg overflow-hidden"
-        style={{ backgroundColor: '#0E0E10', border: '1px solid #1C1C21' }}>
-
-        {/* Title bar */}
-        <div className="flex items-center gap-2 px-4 py-2.5" style={{ backgroundColor: '#1C1C21' }}>
-          <span className="w-2.5 h-2.5 rounded-full bg-[#EC4899]" />
-          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: YELLOW }} />
-          <span className="w-2.5 h-2.5 rounded-full bg-[#34D399]" />
-          <p className="ml-2 text-xs text-white-500 font-mono">portfolio.js</p>
+        className="w-full max-w-sm rounded-lg border p-4 sm:p-5 font-mono text-xs sm:text-sm"
+        style={{
+          background: 'rgba(14, 14, 16, 0.94)',
+          borderColor: '#26262b',
+          boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)',
+        }}>
+        <div
+          className="flex items-center gap-1.5 pb-2.5 mb-3 border-b"
+          style={{ borderColor: '#26262b' }}>
+          <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[#eab308]" />
+          <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e]" />
+          <span className="ml-2 text-xs text-[#71717a]">init.sh</span>
         </div>
 
-        {/* Code body */}
-        <div className="p-5 font-mono text-[13px] sm:text-sm leading-relaxed min-h-[190px]">
-          {CODE_LINES.slice(0, typedLines).map((line, i) => {
-            const isLast = i === typedLines - 1;
-            const isRenderCall = line.text.startsWith('portfolio.render');
-            return (
-              <div key={i} className="whitespace-pre">
-                {isRenderCall ? (
-                  <>
-                    <span style={{ color: YELLOW }}>portfolio</span>
-                    <span className="text-white-600">.</span>
-                    <span style={{ color: '#22D3EE' }}>render</span>
-                    <span className="text-white-600">(developer);</span>
-                  </>
-                ) : (
-                  <span style={{ color: line.color }}>{line.text || '\u00A0'}</span>
-                )}
-                {isLast && typedLines < CODE_LINES.length && (
-                  <span
-                    className="inline-block w-[7px] h-[14px] ml-0.5 align-middle"
-                    style={{ backgroundColor: YELLOW, animation: 'blink-cursor 0.9s step-end infinite' }}
-                  />
-                )}
-              </div>
-            );
-          })}
-          {typedLines >= CODE_LINES.length && (
-            <span
-              className="inline-block w-[7px] h-[14px] align-middle"
-              style={{ backgroundColor: YELLOW, animation: 'blink-cursor 0.9s step-end infinite' }}
-            />
-          )}
+        <div className="space-y-1.5 min-h-[88px] sm:min-h-[98px]">
+          {visibleLines.map((line) => (
+            <div key={line.text} style={{ color: line.color }}>
+              {line.text}
+            </div>
+          ))}
+        </div>
+
+        <div
+          className="mt-3 pt-2.5 border-t flex items-center justify-between gap-2 text-[#D5D8EA]"
+          style={{ borderColor: '#26262b' }}>
+          <span className="tracking-tight text-xs sm:text-sm">[{progressBar}]</span>
+          <span className="tabular-nums font-semibold shrink-0">
+            {displayProgress}%<span className="cursor-blink ml-0.5">_</span>
+          </span>
         </div>
       </div>
-
-      {/* Progress bar */}
-      <div className="w-full max-w-md flex flex-col gap-2">
-        <div className="w-full h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: '#1C1C21' }}>
-          <div
-            className="h-full rounded-full transition-[width] duration-200 ease-out"
-            style={{ width: `${displayProgress}%`, backgroundColor: YELLOW }}
-          />
-        </div>
-        <p className="text-white-500 text-xs font-mono self-end">Compiling… {displayProgress}%</p>
-      </div>
-
-      <style>{`
-        @keyframes blink-cursor {
-          0%, 50% { opacity: 1; }
-          50.01%, 100% { opacity: 0; }
-        }
-      `}</style>
     </div>
   );
 };

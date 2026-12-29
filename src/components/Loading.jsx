@@ -2,6 +2,10 @@ import { Html, useProgress } from '@react-three/drei';
 
 const CanvasLoader = () => {
   const { progress } = useProgress();
+  const pct = Math.round(progress);
+  const filled = Math.round((pct / 100) * 10);
+  const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
+
   return (
     <Html
       as="div"
@@ -12,16 +16,24 @@ const CanvasLoader = () => {
         alignItems: 'center',
         flexDirection: 'column',
       }}>
-      <span className="canvas-loader"></span>
-      <p
+      <div
         style={{
-          fontSize: 14,
-          color: '#F1F1F1',
-          fontWeight: 800,
-          marginTop: 40,
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+          fontSize: 12,
+          color: '#D5D8EA',
+          background: 'rgba(14, 14, 16, 0.92)',
+          border: '1px solid #26262b',
+          borderRadius: 8,
+          padding: '8px 12px',
+          whiteSpace: 'nowrap',
+          boxShadow: '0 10px 30px rgba(0, 0, 0, 0.5)',
         }}>
-        {progress !== 0 ? `${progress.toFixed(2)}%` : 'Loading...'}
-      </p>
+        <span>[{bar}] </span>
+        <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+          {pct > 0 ? `${pct}%` : 'Loading'}
+          <span className="cursor-blink">_</span>
+        </span>
+      </div>
     </Html>
   );
 };
